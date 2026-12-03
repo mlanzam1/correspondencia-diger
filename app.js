@@ -73,6 +73,7 @@ function claseEstado(e) { return "estado e-" + String(ESTADO_ANTERIOR[e] || e ||
 let toastT = null;
 let avisoT;
 const AVISO_ICONOS = {
+  alerta: '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="7"/><path d="M12 10v3.5l2 1.5M5 4 2.5 6.5M19 4l2.5 2.5"/></svg>',
   ok: '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
   error: '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 7v6M12 17h.01"/></svg>',
   info: '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 11v6M12 7h.01"/></svg>'
@@ -91,7 +92,7 @@ function aviso(titulo, detalle, tipo = "ok") {
   void a.offsetWidth;
   a.classList.add("ver");
   clearTimeout(avisoT);
-  avisoT = setTimeout(cerrar, tipo === "error" ? 7000 : 4000);
+  avisoT = setTimeout(cerrar, tipo === "alerta" ? 9000 : tipo === "error" ? 7000 : 4000);
 }
 
 function toast(msg) {
@@ -523,7 +524,7 @@ function saludo() {
 const TITULOS_VISTA = {
   login: ["Iniciar sesión", "Sistema de correspondencia · Despacho Ministerial"],
   matriz: ["Matriz de correspondencia", null],
-  transcribir: ["Transcribir oficios", "Lectura con PaddleOCR en esta computadora"],
+  transcribir: ["Subir oficios", "Sube el archivo, llena los datos y transcribe solo si lo necesitas"],
   expediente: ["Expediente", "Datos, archivos y comparación del oficio"],
   ajustes: ["Ajustes", "Datos guardados y respaldos"],
   manual: ["Registro manual", "Ingresa un oficio a la matriz sin subir ningún archivo"]
@@ -570,6 +571,7 @@ async function prepararManual() {
     campo(ob, "procedencia", "Procedencia (de quién viene)", h("input", { type: "text", list: "m-procedencias", placeholder: "Ej. Despacho de la Ministra, Lic. Ana Pérez" }), true);
     campo(ob, "asunto", "Asunto", h("textarea", { rows: 3, placeholder: "De qué trata el oficio" }), true, true);
     ob.append(h("datalist", { id: "m-remitentes" }), h("datalist", { id: "m-procedencias" }));
+    campo(op, "fecha_vencimiento", "Vence el (si tiene fecha límite)", h("input", { type: "date" }));
     campo(op, "estado", "Estado", h("select", {}, ...ESTADOS.map(e => h("option", { value: e, text: e }))));
     campo(op, "plantilla", "Plantilla del Word (si lo generas)", h("select", {}, ...Object.entries(PLANTILLAS).map(([k, t]) => h("option", { value: k, text: t }))));
     campo(op, "respuesta_seguimiento", "Respuesta o seguimiento", h("input", { type: "text" }), true);
@@ -598,7 +600,7 @@ async function prepararManual() {
 
 function limpiarManual(foco) {
   const e = MAN.els;
-  ["numero_documento", "remitente", "procedencia", "asunto", "respuesta_seguimiento", "fecha_respuesta", "texto", "fecha_recepcion"].forEach(k => { e[k].value = ""; e[k].classList.remove("falta"); });
+  ["numero_documento", "remitente", "procedencia", "asunto", "fecha_vencimiento", "respuesta_seguimiento", "fecha_respuesta", "texto", "fecha_recepcion"].forEach(k => { e[k].value = ""; e[k].classList.remove("falta"); });
   e.estado.value = "En revisión"; e.plantilla.value = "oficio"; e.tipoArch.value = "original"; e.archivo.value = ""; if (MAN.nomArch) MAN.nomArch.textContent = "Ningún archivo elegido";
   $("#m-status").textContent = "";
   if (foco) e.fecha_recepcion.focus();
@@ -622,7 +624,7 @@ async function guardarManual() {
       fecha_recepcion: val("fecha_recepcion"), numero_documento: val("numero_documento"),
       remitente: val("remitente"), institucion: val("remitente"), procedencia: val("procedencia"), asunto: val("asunto"), resumen: val("asunto"),
       estado: e.estado.value, plantilla: e.plantilla.value,
-      respuesta_seguimiento: val("respuesta_seguimiento"), fecha_respuesta: val("fecha_respuesta"),
+      respuesta_seguimiento: val("respuesta_seguimiento"), fecha_respuesta: val("fecha_respuesta"), fecha_vencimiento: val("fecha_vencimiento"),
       texto: val("texto"), origen_datos: "manual", confidencial: false
     });
     const f = e.archivo.files[0];
@@ -647,6 +649,93 @@ async function guardarManual() {
 }
 
 const M = { docs: [], orden: { k: "n", dir: -1 }, sel: new Set() };
+
+function diasHasta(iso) {
+  if (!iso) return null;
+  const [y, m, d] = String(iso).slice(0, 10).split("-").map(Number);
+  if (!y || !m || !d) return null;
+  const hoy = new Date();
+  return Math.round((new Date(y, m - 1, d) - new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate())) / 864e5);
+}
+
+function textoVence(dias) {
+  if (dias === null) return "";
+  if (dias < 0) return dias === -1 ? "Venció ayer" : `Venció hace ${-dias} días`;
+  if (dias === 0) return "Vence hoy";
+  if (dias === 1) return "Vence mañana";
+  return `Faltan ${dias} días`;
+}
+
+function claseVence(dias, d) {
+  if (dias === null || estadoDe(d) === "Archivado") return "vb";
+  if (dias <= 0) return "vb rojo";
+  if (dias === 1) return "vb ambar";
+  if (dias <= 7) return "vb pronto";
+  return "vb";
+}
+
+function porVencer(docs) {
+  return docs.filter(d => estadoDe(d) !== "Archivado")
+    .map(d => ({ d, dias: diasHasta(d.fecha_vencimiento) }))
+    .filter(x => x.dias !== null && x.dias <= 1)
+    .sort((a, b) => a.dias - b.dias);
+}
+
+function pintarAlertaNav(lista) {
+  const a = document.querySelector('#nav a[data-v="matriz"]');
+  if (!a) return;
+  let b = a.querySelector(".nav-badge");
+  if (!lista.length) { b?.remove(); return; }
+  if (!b) { b = h("span", { class: "nav-badge" }); a.append(b); }
+  b.textContent = lista.length;
+  b.title = `${lista.length} oficio${lista.length === 1 ? "" : "s"} por vencer`;
+}
+
+function avisarVencimientos(lista) {
+  pintarAlertaNav(lista);
+  if (!lista.length) return;
+  const hoy = hoyISO();
+  const clave = "correspondencia-alerta-" + hoy;
+  let vistos = [];
+  try { vistos = JSON.parse(sessionStorage.getItem(clave) || "[]"); } catch {}
+  const nuevos = lista.filter(x => !vistos.includes(x.d.id));
+  if (!nuevos.length) return;
+  try { sessionStorage.setItem(clave, JSON.stringify(lista.map(x => x.d.id))); } catch {}
+  const vencidos = lista.filter(x => x.dias < 0).length, hoyN = lista.filter(x => x.dias === 0).length, man = lista.filter(x => x.dias === 1).length;
+  const partes = [hoyN ? `${hoyN} vence${hoyN === 1 ? "" : "n"} hoy` : "", man ? `${man} vence${man === 1 ? "" : "n"} mañana` : "", vencidos ? `${vencidos} ya vencido${vencidos === 1 ? "" : "s"}` : ""].filter(Boolean).join(", ");
+  aviso(lista.length === 1 ? "Un oficio está por vencer" : `${lista.length} oficios por vencer`, partes + ". Revisa la lista en la matriz.", "alerta");
+  try {
+    if ("Notification" in window && Notification.permission === "granted") {
+      const n = new Notification("Correspondencia DIGER", { body: (lista.length === 1 ? `N° ${lista[0].d.n}: ${textoVence(lista[0].dias)} — ${asuntoDe(lista[0].d).slice(0, 80)}` : `${lista.length} oficios por vencer: ${partes}`), icon: "icono-192.png", tag: "vence-" + hoy });
+      n.onclick = () => { window.focus(); location.hash = "#/matriz"; };
+    }
+  } catch {}
+}
+
+function panelVencimientos(lista) {
+  if (!lista.length) return "";
+  const pedirNotif = "Notification" in window && Notification.permission === "default"
+    ? h("button", { type: "button", text: "Avisarme también con notificación de Windows", onclick: async ev => { try { const p = await Notification.requestPermission(); ev.target.remove(); if (p === "granted") aviso("Notificaciones activadas", "Te avisaremos también con una notificación de Windows mientras el sistema esté abierto."); } catch {} } })
+    : "";
+  return h("div", { class: "vence-panel" },
+    h("div", { class: "vence-cab" }, h("b", { text: lista.length === 1 ? "1 oficio por vencer" : `${lista.length} oficios por vencer` }), h("span", { class: "sp" }), pedirNotif,
+      h("button", { type: "button", text: "Ver solo estos", onclick: () => { FC.vence.el.value = "alerta"; alFiltrar(); } })),
+    h("ul", {}, ...lista.map(x => h("li", { onclick: () => { location.hash = "#/expediente/" + x.d.id; } },
+      h("span", { class: claseVence(x.dias, x.d), text: textoVence(x.dias) }),
+      h("b", { text: `N° ${x.d.n}` }),
+      h("span", { class: "vence-num", text: x.d.numero_documento || "" }),
+      h("span", { class: "vence-asunto", text: asuntoDe(x.d) || "Sin asunto" }),
+      h("span", { class: "vence-fecha", text: fFecha(x.d.fecha_vencimiento) })))));
+}
+
+async function revisarVencimientos() {
+  try {
+    const docs = M.docs.length ? M.docs : await DB.listDocs();
+    const lista = porVencer(docs);
+    avisarVencimientos(lista);
+    if (location.hash.startsWith("#/matriz") || location.hash === "" || location.hash === "#/") $("#vence-alerta").replaceChildren(panelVencimientos(lista));
+  } catch {}
+}
 const remDe = d => d.institucion || d.remitente || "";
 const asuntoDe = d => d.asunto || d.resumen || "";
 const COLS = [
@@ -658,6 +747,7 @@ const COLS = [
   { k: "procedencia", t: "Procedencia", cls: "rem" },
   { k: "asunto", t: "Asunto", cls: "asunto", f: asuntoDe },
   { k: "estado", t: "Estado" },
+  { k: "fecha_vencimiento", t: "Vence", cls: "vence" },
   { k: "respuesta_seguimiento", t: "Respuesta o seguimiento", cls: "resp" },
   { k: "fecha_respuesta", t: "Fecha de respuesta", cls: "fecha", f: d => fFecha(d.fecha_respuesta) },
   { k: "archivos", t: "Archivos" },
@@ -691,7 +781,7 @@ function estadoDesdeRespuesta(r) {
 }
 
 function leerMatrizVieja(libro) {
-  const claves = { n: null, fecha_recepcion: null, numero_documento: null, remitente: null, procedencia: null, asunto: null, respuesta_seguimiento: null, fecha_respuesta: null, estado: null };
+  const claves = { n: null, fecha_vencimiento: null, fecha_recepcion: null, numero_documento: null, remitente: null, procedencia: null, asunto: null, respuesta_seguimiento: null, fecha_respuesta: null, estado: null };
   for (const nombre of libro.SheetNames) {
     const filas = XLSX.utils.sheet_to_json(libro.Sheets[nombre], { header: 1, raw: true, defval: null });
     const iCab = filas.findIndex(f => { const t = f.map(norm).join("|"); return /remitente|institucion/.test(t) && /asunto|resumen/.test(t); });
@@ -701,6 +791,7 @@ function leerMatrizVieja(libro) {
     cab.forEach((c, i) => {
       if (!c) return;
       if (/^n\s*[°ºo.]?$/.test(c) || c === "no" || c === "n°") { if (col.n === null) col.n = i; }
+      else if (c.includes("venc") || c.includes("fecha limite")) { if (col.fecha_vencimiento === null) col.fecha_vencimiento = i; }
       else if (c.includes("fecha") && c.includes("respuesta")) { if (col.fecha_respuesta === null) col.fecha_respuesta = i; }
       else if (c.includes("fecha")) { if (col.fecha_recepcion === null && !/cambio|firma|sello/.test(c)) col.fecha_recepcion = i; }
       else if (c.includes("numero")) { if (col.numero_documento === null) col.numero_documento = i; }
@@ -729,7 +820,7 @@ function leerMatrizVieja(libro) {
         fila,
         doc: {
           fecha_recepcion: fr, numero_documento: datos.numero || null,
-          remitente: datos.rem || null, institucion: datos.rem || null, procedencia: textoCelda(g("procedencia")) || null,
+          remitente: datos.rem || null, institucion: datos.rem || null, procedencia: textoCelda(g("procedencia")) || null, fecha_vencimiento: isoDeCelda(g("fecha_vencimiento")),
           asunto: datos.asunto || null, resumen: datos.asunto || null,
           respuesta_seguimiento: resp || null, fecha_respuesta: frr,
           estado, plantilla: "oficio", origen_datos: "matriz anterior"
@@ -903,6 +994,9 @@ async function pintarMatriz() {
   try {
     M.docs = await DB.listDocs();
     $("#aviso-local").replaceChildren(avisoAlmacen());
+    const pv = porVencer(M.docs);
+    $("#vence-alerta").replaceChildren(panelVencimientos(pv));
+    avisarVencimientos(pv);
   } catch (e) {
     body.replaceChildren(h("tr", {}, h("td", { colspan: COLS.length, class: "vacio", text: "No se pudo cargar la matriz: " + e.message })));
     return;
@@ -953,6 +1047,19 @@ const FILTROS = [
   { k: "estado", t: "Estado", tipo: "sel", ops: () => ESTADOS, barra: true, prueba: (d, v) => estadoDe(d) === v },
   { k: "remitente", t: "Remitente (institución)", tipo: "sel", ops: () => [...new Set(M.docs.map(remDe).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es")), barra: true, prueba: (d, v) => remDe(d) === v },
   { k: "procedencia", t: "Procedencia", tipo: "sel", ops: () => unicos("procedencia") },
+  { k: "vence", t: "Vencimiento", tipo: "sel", ops: () => [["alerta", "Por vencer (hoy, mañana o vencidos)"], ["vencidos", "Ya vencidos"], ["hoy", "Vencen hoy"], ["manana", "Vencen mañana"], ["semana", "Vencen en los próximos 7 días"], ["con", "Con fecha de vencimiento"], ["sin", "Sin fecha de vencimiento"]],
+    prueba: (d, v) => {
+      const n = diasHasta(d.fecha_vencimiento), abierto = estadoDe(d) !== "Archivado";
+      if (v === "sin") return n === null;
+      if (n === null) return false;
+      if (v === "con") return true;
+      if (v === "alerta") return abierto && n <= 1;
+      if (v === "vencidos") return abierto && n < 0;
+      if (v === "hoy") return n === 0;
+      if (v === "manana") return n === 1;
+      if (v === "semana") return n >= 0 && n <= 7;
+      return true;
+    } },
   { k: "plantilla", t: "Plantilla del Word", tipo: "sel", ops: () => Object.entries(PLANTILLAS) },
   { k: "archivo", t: "Archivos", tipo: "sel", ops: () => [["original", "Con original escaneado"], ["transcripcion", "Con Word"], ["revisado", "Con revisado"], ["firmado", "Con firmado"], ["-transcripcion", "Sin Word"], ["-revisado", "Sin revisado"], ["-firmado", "Sin firmar"]],
     prueba: (d, v) => { const tiene = (d.archivos || []).some(a => a.tipo === v.replace("-", "")); return v.startsWith("-") ? !tiene : tiene; } },
@@ -1137,6 +1244,12 @@ function pintarTabla() {
       sel.value = estadoDe(d);
       return h("td", {}, sel);
     }
+    if (c.k === "fecha_vencimiento") {
+      const dias = diasHasta(d.fecha_vencimiento);
+      if (dias === null) return h("td", { class: "vence" });
+      return h("td", { class: "vence" }, h("span", { class: claseVence(dias, d), title: estadoDe(d) === "Archivado" ? "Archivado: no genera alerta" : textoVence(dias), text: fFecha(d.fecha_vencimiento) }),
+        estadoDe(d) !== "Archivado" && dias <= 7 ? h("span", { class: "sec", text: textoVence(dias) }) : "");
+    }
     if (c.k === "archivos") {
       const cuenta = {};
       (d.archivos || []).forEach(a => { cuenta[a.tipo] = (cuenta[a.tipo] || 0) + 1; });
@@ -1149,12 +1262,12 @@ function pintarTabla() {
 
 function libroMatriz(docs) {
   const C = window.CONFIG || {};
-  const enc = ["N°", "FECHA DE RECEPCIÓN", "NÚMERO DE DOCUMENTO", "REMITENTE", "PROCEDENCIA", "ASUNTO", "ESTADO", "RESPUESTA O SEGUIMIENTO", "FECHA DE RESPUESTA"];
-  const filas = docs.map(d => [d.n, fFecha(d.fecha_recepcion), d.numero_documento || "", remDe(d), d.procedencia || "", asuntoDe(d), estadoDe(d), d.respuesta_seguimiento || "", fFecha(d.fecha_respuesta)]);
+  const enc = ["N°", "FECHA DE RECEPCIÓN", "NÚMERO DE DOCUMENTO", "REMITENTE", "PROCEDENCIA", "ASUNTO", "ESTADO", "FECHA DE VENCIMIENTO", "RESPUESTA O SEGUIMIENTO", "FECHA DE RESPUESTA"];
+  const filas = docs.map(d => [d.n, fFecha(d.fecha_recepcion), d.numero_documento || "", remDe(d), d.procedencia || "", asuntoDe(d), estadoDe(d), fFecha(d.fecha_vencimiento), d.respuesta_seguimiento || "", fFecha(d.fecha_respuesta)]);
   const aoa = [[C.institucion || "DIRECCIÓN DE GESTIÓN POR RESULTADOS"], [C.area || "DESPACHO MINISTERIAL"], [C.titulo || "GESTIÓN DE CORRESPONDENCIA"], enc, ...filas];
   const ws = XLSX.utils.aoa_to_sheet(aoa);
   ws["!merges"] = [0, 1, 2].map(r => ({ s: { r, c: 0 }, e: { r, c: enc.length - 1 } }));
-  ws["!cols"] = [6, 14, 24, 40, 32, 70, 16, 40, 14].map(w => ({ wch: w }));
+  ws["!cols"] = [6, 14, 24, 40, 32, 70, 16, 14, 40, 14].map(w => ({ wch: w }));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Hoja1");
   return wb;
@@ -1167,6 +1280,7 @@ function exportarExcel() {
 const CAMPOS = [
   { k: "numero_documento", t: "Número de documento", cls: "num" },
   { k: "fecha_recepcion", t: "Fecha de recepción", tipo: "date" },
+  { k: "fecha_vencimiento", t: "Vence el (opcional)", tipo: "date" },
   { k: "remitente", t: "Remitente (institución)", full: true },
   { k: "procedencia", t: "Procedencia (de quién viene)", full: true },
   { k: "asunto", t: "Asunto", tipo: "area", full: true },
@@ -1517,7 +1631,27 @@ async function procesar(file, card) {
     try { doc = await DB.getDoc(qr.id); } catch {}
     if (doc) { bar.style.width = "100%"; return tarjetaRevision(card, file, paginas, doc); }
   }
-  await transcribir(card, file, paginas, t0, qr ? "El código QR pertenece a un documento que no está en esta base; se trata como oficio nuevo." : null);
+  const nota = qr ? "El código QR pertenece a un documento que no está en esta base; se trata como oficio nuevo." : null;
+  if (leerAjustes().autoOCR) await transcribir(card, file, paginas, t0, nota);
+  else { bar.style.width = "100%"; mostrarLectura(card, file, paginas, [], [], [], t0, nota, true); }
+}
+
+async function leerPaginas(card, paginas) {
+  const bar = $(".bar i", card);
+  const textos = [], conf = [], estructura = [];
+  for (let i = 0; i < paginas.length; i++) {
+    const base = i / paginas.length;
+    const cb = {
+      progress: p => { bar.style.width = ((base + p / paginas.length) * 100).toFixed(1) + "%"; estadoT(card, `Transcribiendo página ${i + 1} de ${paginas.length}…`); },
+      setStatus: s => estadoT(card, s)
+    };
+    const data = await leerConPaddle(paginas[i], cb);
+    textos.push(data.text.trim());
+    conf.push(data.confidence);
+    estructura.push({ ancho: paginas[i].width, parrafos: limpiarParrafos(data.blocks || [], paginas[i].width) });
+  }
+  bar.style.width = "100%";
+  return { textos, conf, estructura };
 }
 
 function previsualizar(card, paginas) {
@@ -1586,28 +1720,14 @@ function tarjetaRevision(card, file, paginas, doc) {
 }
 
 async function transcribir(card, file, paginas, t0, nota) {
-  const bar = $(".bar i", card);
-  const textos = [], conf = [], estructura = [];
-  try {
-    for (let i = 0; i < paginas.length; i++) {
-      const base = i / paginas.length;
-      const cb = {
-        progress: p => { bar.style.width = ((base + p / paginas.length) * 100).toFixed(1) + "%"; estadoT(card, `Leyendo página ${i + 1} de ${paginas.length} con PaddleOCR…`); },
-        setStatus: s => estadoT(card, s)
-      };
-      const data = await leerConPaddle(paginas[i], cb);
-      textos.push(data.text.trim());
-      conf.push(data.confidence);
-      estructura.push({ ancho: paginas[i].width, parrafos: limpiarParrafos(data.blocks || [], paginas[i].width) });
-    }
-  } catch (e) {
-    estadoT(card, "No se pudo leer con PaddleOCR: " + e.message + ". Puedes usar “Leer con Groq (imagen)”.", "warn");
-  }
-  bar.style.width = "100%";
-  mostrarLectura(card, file, paginas, estructura, textos, conf, t0, nota);
+  let res = { textos: [], conf: [], estructura: [] };
+  try { res = await leerPaginas(card, paginas); }
+  catch (e) { estadoT(card, "No se pudo leer con PaddleOCR: " + e.message + ". Puedes usar “Leer con Groq (imagen)”.", "warn"); }
+  $(".bar i", card).style.width = "100%";
+  mostrarLectura(card, file, paginas, res.estructura, res.textos, res.conf, t0, nota);
 }
 
-function mostrarLectura(card, file, paginas, estructura, textos, conf, t0, nota) {
+function mostrarLectura(card, file, paginas, estructura, textos, conf, t0, nota, sinOCR) {
   const limpio = textoDesdeEstructura(estructura);
   const c = camposPorPaginas(estructura, textos);
   const marcado = textoMarcado(estructura);
@@ -1617,18 +1737,52 @@ function mostrarLectura(card, file, paginas, estructura, textos, conf, t0, nota)
     asunto: marcado || c.asunto || c.resumen || null, estado: "En revisión",
     confidencial: $("#conf-def").checked, texto: limpio
   };
-  const st = { file, paginas, estructura, limpio, origen: "reglas", parrafosIA: null, fechaDocumento: isoDeCorta(c.fechaCorta) };
+  const st = { file, paginas, estructura, limpio, origen: sinOCR ? "manual" : "reglas", parrafosIA: null, fechaDocumento: isoDeCorta(c.fechaCorta) };
   const seg = ((performance.now() - t0) / 1000).toFixed(1);
-  const cm = conf.length ? Math.round(conf.reduce((a, b) => a + b, 0) / conf.length) : 0;
-  $(".chips", card).replaceChildren(
-    h("span", { class: "chip", text: `${paginas.length} pág.` }),
-    h("span", { class: "chip", text: `${seg} s` }),
-    conf.length ? h("span", { class: "chip " + (cm >= 85 ? "good" : "warn"), text: `Confianza ${cm}%` }) : "",
-    c.fechaDudosa ? h("span", { class: "chip warn", text: "Revisar el año" }) : "",
-    marcado ? h("span", { class: "chip good", text: "Asunto tomado de lo subrayado", title: marcado }) : "");
-  const form = h("div", { class: "form" }, h("div", { class: "origen", text: "Detectado automáticamente · revísalo antes de guardar" }));
+  const pintarChips = (c, conf, marcado, seg) => {
+    const cm = conf.length ? Math.round(conf.reduce((a, b) => a + b, 0) / conf.length) : 0;
+    $(".chips", card).replaceChildren(
+      h("span", { class: "chip", text: `${paginas.length} pág.` }),
+      seg ? h("span", { class: "chip", text: `${seg} s` }) : "",
+      conf.length ? h("span", { class: "chip " + (cm >= 85 ? "good" : "warn"), text: `Confianza ${cm}%` }) : "",
+      c.fechaDudosa ? h("span", { class: "chip warn", text: "Revisar el año" }) : "",
+      marcado ? h("span", { class: "chip good", text: "Asunto tomado de lo subrayado", title: marcado }) : "");
+  };
+  pintarChips(c, conf, marcado, sinOCR ? null : seg);
+  const form = h("div", { class: "form" }, h("div", { class: "origen", text: sinOCR ? "Llena los datos del documento" : "Detectado automáticamente · revísalo antes de guardar" }));
   const els = construirForm(form, datos, true);
   const origen = $(".origen", form);
+  const chkOCR = h("input", { type: "checkbox" });
+  const lblOCR = h("label", { class: "chk ocr-chk full" }, chkOCR, h("span", {}, h("b", { text: "Transcribir este documento" }), h("small", { text: " · lee el texto con PaddleOCR y llena solo los campos que estén vacíos" })));
+  if (sinOCR) form.insertBefore(lblOCR, origen.nextSibling);
+  chkOCR.addEventListener("change", () => {
+    if (!chkOCR.checked) return;
+    chkOCR.disabled = true;
+    lblOCR.classList.add("trabajando");
+    $(".bar i", card).style.width = "0%";
+    estadoT(card, "En espera para transcribir…");
+    const t1 = performance.now();
+    colaT = colaT.then(async () => {
+      try {
+        const r = await leerPaginas(card, paginas);
+        const c2 = camposPorPaginas(r.estructura, r.textos);
+        const marc2 = textoMarcado(r.estructura);
+        const limpio2 = textoDesdeEstructura(r.estructura);
+        rellenarVacios(els, { numero_documento: c2.numero, remitente: c2.institucion || c2.remitente, asunto: marc2 || c2.asunto || c2.resumen });
+        if (!els.texto.value.trim()) els.texto.value = limpio2;
+        st.estructura = r.estructura; st.limpio = limpio2; st.origen = "reglas";
+        st.fechaDocumento = isoDeCorta(c2.fechaCorta) || st.fechaDocumento;
+        pintarChips(c2, r.conf, marc2, ((performance.now() - t1) / 1000).toFixed(1));
+        origen.textContent = "Transcrito · se llenaron solo los campos vacíos · revísalo antes de guardar";
+        lblOCR.replaceWith(h("div", { class: "ocr-hecho full", text: "✓ Documento transcrito" }));
+        estadoT(card, "Transcripción lista. Revisa el texto y los campos.", "good");
+      } catch (e) {
+        chkOCR.checked = false; chkOCR.disabled = false; lblOCR.classList.remove("trabajando");
+        estadoT(card, "No se pudo transcribir: " + e.message, "bad");
+      }
+      $(".bar i", card).style.width = "100%";
+    }).catch(e => console.error(e));
+  });
   const bImg = h("button", { class: "groq solo-ia", text: "Leer con Groq (imagen)" });
   const bTxt = h("button", { class: "groq solo-ia", text: "Resumen con Groq (texto)" });
   const bGuardar = h("button", { class: "primary", text: "Guardar" });
@@ -1637,7 +1791,7 @@ function mostrarLectura(card, file, paginas, estructura, textos, conf, t0, nota)
   if (bSeparar) confirmarDoble(bSeparar, `Sí, cada página es un oficio distinto`, () => estadoT(card, `Se crearán ${paginas.length} documentos, uno por página. Vuelve a pulsar para confirmar.`, "warn"), () => separarPaginas(card, file, paginas, estructura, textos, conf));
   const acciones = h("div", { class: "acciones" }, bImg, bTxt, bSeparar, h("span", { class: "sp" }), bGuardarW, bGuardar);
   $(".zona", card).replaceChildren(h("div", { class: "cuerpo" }, previsualizar(card, paginas), form), acciones);
-  estadoT(card, nota || (estructura.length ? (paginas.length > 1 ? `Listo. Se leyeron ${paginas.length} páginas como un solo documento; los datos se tomaron de la primera. Si son oficios distintos, usa “Separar en ${paginas.length} documentos”.` : "Listo. Revisa los campos y guarda.") : "Sin texto de PaddleOCR."), nota ? "warn" : "");
+  estadoT(card, nota || (sinOCR ? "Archivo cargado. Llena los datos y guarda. Si necesitas el texto, marca “Transcribir este documento”." : estructura.length ? (paginas.length > 1 ? `Listo. Se leyeron ${paginas.length} páginas como un solo documento; los datos se tomaron de la primera. Si son oficios distintos, usa “Separar en ${paginas.length} documentos”.` : "Listo. Revisa los campos y guarda.") : "Sin texto de PaddleOCR."), nota ? "warn" : "");
   const syncConf = () => { const c2 = els.confidencial.checked; bImg.disabled = c2; bTxt.disabled = c2; bImg.title = bTxt.title = c2 ? "Documento confidencial: no se envía a Groq" : ""; };
   els.confidencial.addEventListener("change", syncConf);
   syncConf();
@@ -1683,7 +1837,7 @@ function mostrarLectura(card, file, paginas, estructura, textos, conf, t0, nota)
   const parrafosFinal = () => {
     const t = els.texto.value;
     if (st.parrafosIA && t === st.parrafosIA.map(p => p.texto).join("\n\n")) return st.parrafosIA;
-    if (t === st.limpio && st.estructura.length) return parrafosDesdeEstructura(st.estructura);
+    if (t && t === st.limpio && st.estructura.length) return parrafosDesdeEstructura(st.estructura);
     return parrafosDesdeTexto(t);
   };
   const generarWord = async (doc, boton) => {
@@ -1887,6 +2041,35 @@ async function pintarExpediente(id) {
     inSubir.value = "";
   };
 
+  const bOCR = h("button", { type: "button", text: doc.texto ? "Transcribir de nuevo" : "Transcribir documento" });
+  bOCR.onclick = async () => {
+    const orig = archivos.find(a => a.tipo === "original") || archivos.find(a => /pdf|image/.test(a.mime || "") || /\.(pdf|png|jpe?g)$/i.test(a.nombre));
+    if (!orig) { status.textContent = "Este expediente no tiene un archivo escaneado para transcribir. Súbelo primero como “Original”."; status.className = "status warn"; return; }
+    if (els.texto.value.trim() && !bOCR.dataset.ok) { bOCR.dataset.ok = "1"; bOCR.textContent = "Sí, reemplazar el texto"; status.textContent = "Ya hay texto transcrito. Pulsa otra vez para reemplazarlo."; status.className = "status warn"; return; }
+    bOCR.disabled = true;
+    const tmp = h("div", {}, h("div", { class: "bar" }, h("i")), h("div", { class: "status" }));
+    tmp.style.display = "none"; document.body.append(tmp);
+    try {
+      status.textContent = "Preparando el archivo…"; status.className = "status";
+      const blob = await blobDe(orig);
+      const f = new File([blob], orig.nombre, { type: orig.mime || blob.type });
+      const pags = /pdf/.test(f.type) || /\.pdf$/i.test(f.name) ? await pdfAImagenes(f) : [await imagenACanvas(f)];
+      const obs = new MutationObserver(() => { status.textContent = $(".status", tmp).textContent; });
+      obs.observe($(".status", tmp), { childList: true, characterData: true, subtree: true });
+      const r = await leerPaginas(tmp, pags);
+      obs.disconnect();
+      const c2 = camposPorPaginas(r.estructura, r.textos);
+      const marc2 = textoMarcado(r.estructura);
+      els.texto.value = textoDesdeEstructura(r.estructura);
+      rellenarVacios(els, { numero_documento: c2.numero, remitente: c2.institucion || c2.remitente, asunto: marc2 || c2.asunto || c2.resumen });
+      doc = await DB.updateDoc(id, leerForm(els));
+      status.textContent = "Documento transcrito y guardado · " + fFechaHora(doc.actualizado); status.className = "status good";
+      aviso("Documento transcrito", `El texto del N° ${doc.n} quedó guardado. Solo se llenaron los campos que estaban vacíos.`);
+      bOCR.textContent = "Transcribir de nuevo"; delete bOCR.dataset.ok;
+    } catch (e) { status.textContent = "No se pudo transcribir: " + e.message; status.className = "status bad"; }
+    tmp.remove();
+    bOCR.disabled = false;
+  };
   const bWord = h("button", { text: archivos.some(a => a.tipo === "transcripcion") ? "Generar Word de nuevo" : "Generar Word (opcional)" });
   bWord.onclick = async () => {
     bWord.disabled = true;
@@ -1912,7 +2095,7 @@ async function pintarExpediente(id) {
       h("a", { href: "#/matriz" }, h("button", { type: "button", text: "← Matriz" })),
       h("h1", { text: `N° ${doc.n} · ${doc.numero_documento || "sin número"}` }),
       h("span", { class: claseEstado(doc.estado), text: estadoDe(doc) }),
-      h("span", { class: "sp" }), bWord, bBorrar),
+      h("span", { class: "sp" }), bOCR, bWord, bBorrar),
     h("div", { class: "exp" },
       h("div", {},
         h("div", { class: "panel" }, status, form, h("div", { class: "acciones" }, bResumen, h("span", { class: "sp" }), bGuardar)),
@@ -2013,6 +2196,12 @@ function enlazar() {
   $("#a-reconectar").addEventListener("click", reconectarCarpeta);
   $("#a-olvidar").addEventListener("click", olvidarCarpeta);
   window.addEventListener("hashchange", router);
+  const auto = $("#auto-ocr");
+  auto.checked = !!leerAjustes().autoOCR;
+  auto.addEventListener("change", () => { guardarAjustes({ autoOCR: auto.checked }); aviso(auto.checked ? "Transcripción automática activada" : "Transcripción automática desactivada", auto.checked ? "Los archivos que subas se transcribirán solos." : "Los archivos se cargan sin transcribir; marca la casilla en cada uno cuando lo necesites.", "info"); });
+  setInterval(revisarVencimientos, 30 * 60 * 1000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) revisarVencimientos(); });
+  setTimeout(revisarVencimientos, 2500);
 }
 
 function aplicarOpciones() {

@@ -242,6 +242,34 @@ button.borrar.peligro{color:var(--bad);border-color:var(--bad);font-size:12px;wh
 .doc .head .quitar.peligro{font-size:12.5px;color:var(--bad)}
 .aviso.bienvenida{display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:var(--accent-soft);border-color:var(--accent);color:var(--ink)}
 .aviso.bienvenida>div{flex:1 1 320px}
+.auto-ocr{display:flex;align-items:center;gap:8px;margin:10px 2px 0;font-size:13px;color:var(--muted);cursor:pointer;width:fit-content}
+.auto-ocr input{width:16px;height:16px;accent-color:var(--accent)}
+.form label.ocr-chk{align-items:center;background:var(--accent-soft);border:1px dashed var(--accent);border-radius:10px;padding:10px 12px;cursor:pointer}
+.form label.ocr-chk input{width:18px;height:18px;accent-color:var(--accent)}
+.form label.ocr-chk small{color:var(--muted);font-weight:400}
+.form label.ocr-chk.trabajando{opacity:.7;cursor:progress}
+.ocr-hecho{color:var(--good);font-weight:600;font-size:13px;padding:6px 2px}
+.vb{display:inline-block;white-space:nowrap;padding:2px 8px;border-radius:999px;font-size:12.5px;background:var(--bg);color:var(--ink)}
+.vb.pronto{background:var(--accent-soft);color:var(--accent)}
+.vb.ambar{background:#fff1cc;color:#8a5a00;font-weight:600}
+.vb.rojo{background:var(--bad-soft);color:var(--bad);font-weight:600}
+.matriz td.vence{white-space:nowrap}
+.matriz td.vence .sec{display:block;margin-top:3px}
+.vence-panel{border:1px solid #f0c36d;background:#fffaf0;border-left:6px solid #e0a100;border-radius:14px;padding:12px 16px;margin-bottom:16px}
+.vence-cab{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.vence-cab b{font-size:15px;color:#8a5a00}
+.vence-cab button{padding:5px 10px;font-size:12.5px}
+.vence-panel ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+.vence-panel li{display:grid;grid-template-columns:auto auto minmax(0,auto) minmax(0,1fr) auto;gap:10px;align-items:center;padding:6px 8px;border-radius:8px;cursor:pointer;font-size:13px}
+.vence-panel li:hover{background:#fff1cc}
+.vence-num{color:var(--muted);white-space:nowrap}
+.vence-asunto{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vence-fecha{color:var(--muted);white-space:nowrap}
+.nav-badge{margin-left:auto;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:#e5484d;color:#fff;font-size:11.5px;font-weight:700;display:inline-grid;place-items:center;animation:latido 1.6s ease-in-out 3}
+@keyframes latido{50%{transform:scale(1.2)}}
+.aviso-flot.alerta{border-left-color:#e0a100}.aviso-flot.alerta .aviso-ico,.aviso-flot.alerta .aviso-barra{background:#e0a100}
+.aviso-flot.alerta.ver .aviso-barra{animation-duration:9s}
+@media (max-width:760px){.vence-panel li{grid-template-columns:auto auto 1fr}.vence-num,.vence-fecha{display:none}}
 .espera{margin:14px 0 0;padding:9px 14px;border-radius:10px;background:var(--accent-soft);color:var(--accent);font-size:13px}
 #a-hist{max-height:420px;overflow:auto;margin-top:10px;border:1px solid var(--line);border-radius:10px}
 table.hist{width:100%;border-collapse:collapse;font-size:13px}
@@ -363,6 +391,7 @@ table.hist td{padding:7px 10px;border-top:1px solid var(--line);vertical-align:t
 
 <section class="vista" id="v-matriz">
 <div id="aviso-local"></div>
+<div id="vence-alerta"></div>
 <div class="kpis" id="kpis"></div>
 <div class="barra filtros">
 <input type="search" id="buscar" placeholder="Buscar en todo: número, remitente, asunto…">
@@ -383,12 +412,13 @@ table.hist td{padding:7px 10px;border-top:1px solid var(--line);vertical-align:t
 </section>
 
 <section class="vista" id="v-transcribir">
-<p class="sub">Arrastra o elige los PDF o fotos del escáner. Se leen en esta computadora con PaddleOCR. ¿No tienes el archivo? <a href="#/manual">Regístralo a mano</a>.<span class="solo-qr"> Si el papel trae el código QR del sistema, se ofrece adjuntarlo a su expediente.</span></p>
+<p class="sub">Arrastra o elige los PDF o fotos del escáner, llena los datos y guarda. La transcripción es opcional: márcala en cada documento cuando la necesites. ¿No tienes el archivo? <a href="#/manual">Regístralo a mano</a>.<span class="solo-qr"> Si el papel trae el código QR del sistema, se ofrece adjuntarlo a su expediente.</span></p>
 <label class="drop" id="drop">
 <strong>Arrastra los archivos aquí o haz clic para elegirlos</strong>
 <small>PDF, JPG o PNG · puedes subir varios a la vez</small>
 <input type="file" id="archivos" accept="application/pdf,image/*" multiple>
 </label>
+<label class="auto-ocr"><input type="checkbox" id="auto-ocr"> Transcribir automáticamente todos los archivos al subirlos</label>
 <div class="opciones solo-ia">
 <label><input type="checkbox" id="conf-def"> Marcar como confidenciales (no se enviarán a Groq)</label>
 </div>
